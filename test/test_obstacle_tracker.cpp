@@ -191,5 +191,28 @@ TEST(ObstacleTracker, UncertaintyGrowthDoesNotDependOnScanCount)
     EXPECT_NEAR(coastedVariance({0.05, 0.1, 0.15, 0.2}), single_step, 0.05 * single_step);
 }
 
+TEST(ObstacleTracker, PredictsFromTheConfiguredObservationCount)
+{
+    auto params                            = defaultParams();
+    params.min_observations_for_prediction = 40;
+    ObstacleTracker   tracker(params, rclcpp::get_logger("test_obstacle_tracker"));
+    ObstacleSimulator simulator;
+    for (int observation = 1; observation <= 45; ++observation) {
+        const auto cloud  = simulator.cloud({{0.1 * observation, 5.0, 1.0}});
+        const auto result = tracker.update(cloud, 1.0 + 0.1 * observation);
+        EXPECT_EQ(result.trajectories.size(), observation < 40 ? 0U : 1U) << "observation " << observation;
+    }
+}
+
+TEST(ObstacleTracker, MarkersExpire)
+{
+    const TrackingResult result = trackBox(defaultParams(), 200, 0.5, 1.7);
+    ASSERT_FALSE(result.bbox_markers.markers.empty());
+    ASSERT_FALSE(result.prediction_markers.markers.empty());
+    for (const auto* markers : {&result.bbox_markers, &result.prediction_markers}) {
+        for (const auto& marker : markers->markers) EXPECT_GT(rclcpp::Duration(marker.lifetime).seconds(), 0.0);
+    }
+}
+
 } // namespace
 } // namespace dynamic_obstacle_tracker

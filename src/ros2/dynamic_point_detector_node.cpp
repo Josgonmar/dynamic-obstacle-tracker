@@ -76,6 +76,8 @@ DynamicPointDetectorNode::DynamicPointDetectorNode(const rclcpp::NodeOptions& op
             std::bind(&DynamicPointDetectorNode::cloudCallback, this, std::placeholders::_1));
 
     RCLCPP_INFO(get_logger(), "Loaded detector config from '%s'", config_path.c_str());
+    for (const auto& key : config.unknown_keys)
+        RCLCPP_WARN(get_logger(), "Ignoring unknown config key '%s'", key.c_str());
     RCLCPP_INFO(
             get_logger(),
             "Detecting dynamic points from '%s' to '%s' in tracking frame '%s' using sensor frame '%s'",

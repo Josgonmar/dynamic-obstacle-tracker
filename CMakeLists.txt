@@ -71,12 +71,10 @@ add_library(dynamic_point_detector_component SHARED
 
 target_include_directories(dynamic_obstacle_tracker_component PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
 )
 
 target_include_directories(dynamic_point_detector_component PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-  $<INSTALL_INTERFACE:include>
 )
 
 target_include_directories(dynamic_obstacle_tracker_component SYSTEM PUBLIC
@@ -148,21 +146,6 @@ target_link_libraries(dynamic_point_detector_node
 )
 
 install(
-  DIRECTORY include/
-  DESTINATION include
-)
-
-install(
-  DIRECTORY external/cilantro/include/
-  DESTINATION include
-)
-
-install(
-  FILES "${CILANTRO_GENERATED_INCLUDE_DIR}/cilantro/config.hpp"
-  DESTINATION include/cilantro
-)
-
-install(
   TARGETS
     dynamic_obstacle_tracker_component
     dynamic_point_detector_component
@@ -194,6 +177,11 @@ if(BUILD_TESTING)
 
   ament_add_gtest(test_dynamic_point_detector test/test_dynamic_point_detector.cpp)
   target_link_libraries(test_dynamic_point_detector dynamic_point_detector_component)
+
+  ament_add_gtest(test_config_loader test/test_config_loader.cpp)
+  target_link_libraries(test_config_loader dynamic_obstacle_tracker_component)
+  target_compile_definitions(test_config_loader PRIVATE
+    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/default.yaml")
 
   ament_add_gtest(test_obstacle_tracker test/test_obstacle_tracker.cpp)
   target_link_libraries(test_obstacle_tracker dynamic_obstacle_tracker_component)

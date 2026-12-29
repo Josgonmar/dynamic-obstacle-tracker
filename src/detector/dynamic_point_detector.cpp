@@ -47,6 +47,8 @@ void validatePreprocessingParams(const DynamicPointDetectorParams& params)
         throw std::invalid_argument("minimum_range must be finite and non-negative");
     if (!std::isfinite(params.maximum_range) || params.maximum_range <= params.minimum_range)
         throw std::invalid_argument("maximum_range must be finite and greater than minimum_range");
+    if (params.active_radius < params.maximum_range)
+        throw std::invalid_argument("active_radius must be at least maximum_range");
 }
 
 } // namespace

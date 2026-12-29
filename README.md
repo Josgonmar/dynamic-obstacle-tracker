@@ -95,6 +95,8 @@ The detector looks up the configured `frame.sensor_frame`, (`os_sensor` for Oust
 
 The tracker does not transform or relabel its input. It rejects dynamic clouds whose frame differs from `tracking_frame` and advances the EKF using the cloud timestamp.
 
+Both nodes log a warning at startup for every configuration key they do not recognize.
+
 Set `detector.debug: true` to print per-scan timing breakdowns for ROS conversion/TF/output handling, detector preprocessing/output assembly, and HMM-MOS ray casting, EDF, belief update, convolution, and segmentation. Set `tracker.debug: true` to report point, detection, association, and track-lifecycle counts plus timings for ROS conversion, downsampling, clustering, feature extraction, KF prediction, Hungarian association, state updates, marker and prediction generation, publication, and the complete callback.
 
 ## Dynamic-point detector
@@ -113,7 +115,7 @@ Each scan is processed as one batch:
 7. Segment the accumulated scores using Otsu thresholding, retain eligible previous-scan detections, and dilate to neighbouring current-hit voxels.
 8. Publish the original, non-voxelized points whose endpoint voxels were classified as dynamic. Static output contains the other accepted points when requested.
 
-The sparse map follows the sensor rather than remaining centered at the launch origin. `active_radius` removes blocks outside a sensor-centered sphere during periodic garbage collection, while `global_window_size` also removes blocks that have not been observed recently. `active_radius` should therefore be larger than `maximum_range`.
+The sparse map follows the sensor rather than remaining centered at the launch origin. `active_radius` removes blocks outside a sensor-centered sphere during periodic garbage collection, while `global_window_size` also removes blocks that have not been observed recently. `active_radius` must therefore be at least `maximum_range`.
 
 This is geometric motion segmentation: an object must produce a sufficiently persistent occupancy change to be detected. It does not classify semantic motion inside a voxel. Cloud deskew errors, inaccurate timestamped TF, odometry drift, coarse voxels, or aggressive thresholds can respectively create false changes or suppress slow/small motion.
 
@@ -132,9 +134,9 @@ For each accepted cloud it:
 7. With `use_adaptive_kf`, process and measurement covariance estimates are updated from the current innovation. Raw box dimensions and the offset between the mean centroid and AABB center are smoothed separately. Internal velocity is bounded by `max_obstacle_velocity` before it can drive a coast.
 8. After `min_observations_for_prediction`, publishes a prediction when KF speed exceeds `cutoff_length_threshold`. Velocity is capped at `max_obstacle_velocity`, and the output trajectory is a constant-velocity piecewise polynomial from the current cloud time through `prediction_horizon`.
 
-Bounding-box and centroid markers use the KF track ID. A matched track is anchored to the current observed AABB center so its box remains on the detected obstacle; an unmatched track uses the KF centroid plus the smoothed AABB-center offset while coasting. Prediction arrows start at that same output position and end at the predicted position after `prediction_horizon`, so arrow direction shows velocity direction and arrow length shows predicted displacement.
+Bounding-box and centroid markers use the KF track ID. A matched track is anchored to the current observed AABB center so its box remains on the detected obstacle; an unmatched track uses the KF centroid plus the smoothed AABB-center offset while coasting. Prediction arrows start at that same output position and end at the predicted position after `prediction_horizon`, so arrow direction shows velocity direction and arrow length shows predicted displacement. Markers expire after `time_to_delete_old_obstacles`, so they disappear from RViz when the input stops.
 
-The trajectory topic publishes one `DynamicObstacleTrajectoryArray` per processed cloud, holding a `DynamicObstacleTrajectory` for every eligible confirmed obstacle. The array is empty when there are none, so a missing message means that no cloud was processed. Obstacles slower than `cutoff_length_threshold` are omitted; they belong to the static obstacle map. Each obstacle's position, smoothed raw XYZ bounding box, covariance diagonals, polynomial coefficients, and times are all expressed in `tracking_frame` and stamped with the input cloud time. Confirmed tracks continue to produce markers and, when velocity-eligible, predictions while coasting; tentative tracks are NOT published.
+The trajectory topic publishes one `DynamicObstacleTrajectoryArray` per processed cloud, holding a `DynamicObstacleTrajectory` for every eligible confirmed obstacle. The array is empty when there are none, so a missing message means that no cloud was processed. Obstacles slower than `cutoff_length_threshold` are omitted; they belong to the static obstacle map. Each obstacle's `pos` is its current observed bounding-box center, or the KF position plus the smoothed center offset while coasting, whereas `ekf_cov_p` is the covariance of the KF centroid. Position, smoothed raw XYZ bounding box, covariance diagonals, polynomial coefficients, and times are all expressed in `tracking_frame` and stamped with the input cloud time. Confirmed tracks continue to produce markers and, when velocity-eligible, predictions while coasting; tentative tracks are NOT published.
 
 ## Attribution and disclaimer
 

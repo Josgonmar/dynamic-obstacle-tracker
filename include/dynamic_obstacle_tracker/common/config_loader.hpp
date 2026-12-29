@@ -3,6 +3,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "dynamic_obstacle_tracker/common/yaml_config_utils.hpp"
 #include "dynamic_obstacle_tracker/detector/dynamic_point_detector.hpp"
@@ -22,6 +23,7 @@ struct DynamicPointDetectorConfig
     bool                       publish_static_cloud = true;
     double                     tf_timeout           = 0.05;
     DynamicPointDetectorParams detector_params;
+    std::vector<std::string>   unknown_keys;
 };
 
 class DetectorConfigLoader
@@ -44,12 +46,13 @@ class DetectorConfigLoader
         if (!root || !root.IsMap())
             throw std::runtime_error("The dynamic point detector config must contain a YAML map at its root");
 
-        const YAML::Node topics        = config_loader_detail::readSection(root, "topics");
-        const YAML::Node frame         = config_loader_detail::readSection(root, "frame");
-        const YAML::Node detector      = config_loader_detail::readSection(root, "detector");
-        const YAML::Node preprocessing = config_loader_detail::readSection(detector, "preprocessing");
-        const YAML::Node voxel_map     = config_loader_detail::readSection(detector, "voxel_map");
-        const YAML::Node hmm_mos       = config_loader_detail::readSection(detector, "hmm_mos");
+        config_loader_detail::ConfigSection root_section(root);
+        auto                                topics   = config_loader_detail::readSection(root_section, "topics");
+        auto                                frame    = config_loader_detail::readSection(root_section, "frame");
+        auto                                detector = config_loader_detail::readSection(root_section, "detector");
+        auto preprocessing                           = config_loader_detail::readSection(detector, "preprocessing");
+        auto voxel_map                               = config_loader_detail::readSection(detector, "voxel_map");
+        auto hmm_mos                                 = config_loader_detail::readSection(detector, "hmm_mos");
 
         DynamicPointDetectorConfig config;
         config.input_cloud_topic
@@ -91,6 +94,11 @@ class DetectorConfigLoader
                 = config_loader_detail::readValue(hmm_mos, "dilation_radius_voxels", params.dilation_radius_voxels);
         params.histogram_bins = config_loader_detail::readValue(hmm_mos, "histogram_bins", params.histogram_bins);
 
+        // The tracker reads the remaining keys of the shared file.
+        root_section.ignore({"tracker"});
+        config.unknown_keys = config_loader_detail::findUnknownKeys(
+                {&root_section, &topics, &frame, &detector, &preprocessing, &voxel_map, &hmm_mos});
+
         return config;
     }
 
@@ -100,10 +108,11 @@ class DetectorConfigLoader
 
 struct DynamicObstacleTrackerConfig
 {
-    std::string           dynamic_cloud_topic = kDefaultDynamicCloudTopic;
-    std::string           tracking_frame      = "odom";
-    bool                  debug               = false;
-    ObstacleTrackerParams tracker_params;
+    std::string              dynamic_cloud_topic = kDefaultDynamicCloudTopic;
+    std::string              tracking_frame      = "odom";
+    bool                     debug               = false;
+    ObstacleTrackerParams    tracker_params;
+    std::vector<std::string> unknown_keys;
 };
 
 class ConfigLoader
@@ -126,14 +135,15 @@ class ConfigLoader
         if (!root || !root.IsMap())
             throw std::runtime_error("The dynamic obstacle tracker config must contain a YAML map at its root");
 
-        const YAML::Node topics        = config_loader_detail::readSection(root, "topics");
-        const YAML::Node frame         = config_loader_detail::readSection(root, "frame");
-        const YAML::Node tracker       = config_loader_detail::readSection(root, "tracker");
-        const YAML::Node preprocessing = config_loader_detail::readSection(tracker, "preprocessing");
-        const YAML::Node clustering    = config_loader_detail::readSection(tracker, "clustering");
-        const YAML::Node association   = config_loader_detail::readSection(tracker, "association");
-        const YAML::Node tracking      = config_loader_detail::readSection(tracker, "tracking");
-        const YAML::Node prediction    = config_loader_detail::readSection(tracker, "prediction");
+        config_loader_detail::ConfigSection root_section(root);
+        auto                                topics        = config_loader_detail::readSection(root_section, "topics");
+        auto                                frame         = config_loader_detail::readSection(root_section, "frame");
+        auto                                tracker       = config_loader_detail::readSection(root_section, "tracker");
+        auto                                preprocessing = config_loader_detail::readSection(tracker, "preprocessing");
+        auto                                clustering    = config_loader_detail::readSection(tracker, "clustering");
+        auto                                association   = config_loader_detail::readSection(tracker, "association");
+        auto                                tracking      = config_loader_detail::readSection(tracker, "tracking");
+        auto                                prediction    = config_loader_detail::readSection(tracker, "prediction");
 
         DynamicObstacleTrackerConfig config;
         config.dynamic_cloud_topic
@@ -163,10 +173,6 @@ class ConfigLoader
                 = config_loader_detail::readValue(tracking, "adaptive_kf_alpha", params.adaptive_kf_alpha);
         params.time_to_delete_old_obstacles = config_loader_detail::readValue(
                 tracking, "time_to_delete_old_obstacles", params.time_to_delete_old_obstacles);
-        params.velocity_threshold
-                = config_loader_detail::readValue(tracking, "velocity_threshold", params.velocity_threshold);
-        params.max_history_size
-                = config_loader_detail::readValue(tracking, "max_history_size", params.max_history_size);
         params.confirmation_hits
                 = config_loader_detail::readValue(tracking, "confirmation_hits", params.confirmation_hits);
         params.tentative_max_missed_scans = config_loader_detail::readValue(
@@ -181,6 +187,21 @@ class ConfigLoader
                 prediction, "min_observations_for_prediction", params.min_observations_for_prediction);
         params.max_obstacle_velocity
                 = config_loader_detail::readValue(prediction, "max_obstacle_velocity", params.max_obstacle_velocity);
+
+        // The detector reads the remaining keys of the shared file.
+        root_section.ignore({"detector"});
+        topics.ignore({"deskewed_cloud_topic"});
+        frame.ignore({"sensor_frame"});
+        config.unknown_keys = config_loader_detail::findUnknownKeys(
+                {&root_section,
+                 &topics,
+                 &frame,
+                 &tracker,
+                 &preprocessing,
+                 &clustering,
+                 &association,
+                 &tracking,
+                 &prediction});
 
         return config;
     }

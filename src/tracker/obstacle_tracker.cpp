@@ -9,6 +9,7 @@
 #include <geometry_msgs/msg/point.hpp>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 #include "dynamic_obstacle_tracker/tracker/data_association.hpp"
 
@@ -112,8 +113,8 @@ ObstacleTracker::ObstacleTracker(const ObstacleTrackerParams& params, rclcpp::Lo
         throw std::invalid_argument("time_to_delete_old_obstacles must be finite and positive");
     if (!std::isfinite(params_.adaptive_kf_alpha) || params_.adaptive_kf_alpha < 0.0 || params_.adaptive_kf_alpha > 1.0)
         throw std::invalid_argument("adaptive_kf_alpha must be finite and in [0, 1]");
-    if (params_.max_history_size < 1 || params_.min_observations_for_prediction < 1)
-        throw std::invalid_argument("history and prediction observation counts must be positive");
+    if (params_.min_observations_for_prediction < 1)
+        throw std::invalid_argument("min_observations_for_prediction must be positive");
     if (!std::isfinite(params_.prediction_horizon) || params_.prediction_horizon <= 0.0)
         throw std::invalid_argument("prediction_horizon must be finite and positive");
     if (!std::isfinite(params_.cutoff_length_threshold) || params_.cutoff_length_threshold < 0.0)
@@ -246,7 +247,6 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
             continue;
         }
         constrainMotion(state);
-        appendToHistory(state, current_time_sec, detection.centroid);
         ++state.hit_count;
         state.miss_count = 0;
         state.confirmed  = state.confirmed || state.hit_count >= params_.confirmation_hits;
@@ -270,7 +270,6 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
         new_state.bbox_center_offset        = detection.bbox_center_offset;
         new_state.last_observed_bbox_center = detection.centroid + detection.bbox_center_offset;
         new_state.confirmed                 = params_.confirmation_hits <= 1;
-        appendToHistory(new_state, current_time_sec, detection.centroid);
         ekf_states_.push_back(std::move(new_state));
         ++result.new_track_count;
     }
@@ -299,14 +298,6 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
     result.timings.prediction_ms = elapsedMilliseconds(prediction_start, prediction_end);
     result.timings.total_ms      = elapsedMilliseconds(total_start, prediction_end);
     return result;
-}
-
-void ObstacleTracker::appendToHistory(EKFState& state, double time, const Eigen::Vector3d& pos)
-{
-    state.position_history.emplace_back(time, pos);
-    if (static_cast<int>(state.position_history.size()) > params_.max_history_size) {
-        state.position_history.erase(state.position_history.begin());
-    }
 }
 
 void ObstacleTracker::ekfPredict(EKFState& state, double dt) const
@@ -515,10 +506,9 @@ void ObstacleTracker::generatePredictions(double current_time_sec, TrackingResul
         if (!ekf.confirmed)
             continue;
 
-        const auto&           history          = ekf.position_history;
         const Eigen::Vector3d current_position = outputPosition(ekf);
 
-        if (static_cast<int>(history.size()) < params_.min_observations_for_prediction)
+        if (ekf.hit_count < params_.min_observations_for_prediction)
             continue;
 
         Eigen::Vector3d velocity(ekf.x[3], ekf.x[4], ekf.x[5]);
@@ -568,7 +558,7 @@ void ObstacleTracker::generatePredictions(double current_time_sec, TrackingResul
         arrow.id                 = ekf.id;
         arrow.type               = visualization_msgs::msg::Marker::ARROW;
         arrow.action             = visualization_msgs::msg::Marker::ADD;
-        arrow.lifetime           = rclcpp::Duration::from_seconds(0.0);
+        arrow.lifetime           = rclcpp::Duration::from_seconds(params_.time_to_delete_old_obstacles);
         arrow.pose.orientation.w = 1.0;
         arrow.scale.x            = 0.10;
         arrow.scale.y            = 0.20;
@@ -623,7 +613,7 @@ void ObstacleTracker::generateBoxMarkers(TrackingResult& result)
         wire.id                 = state.id;
         wire.type               = visualization_msgs::msg::Marker::LINE_LIST;
         wire.action             = visualization_msgs::msg::Marker::ADD;
-        wire.lifetime           = rclcpp::Duration::from_seconds(0.0);
+        wire.lifetime           = rclcpp::Duration::from_seconds(params_.time_to_delete_old_obstacles);
         wire.scale.x            = 0.06;
         wire.color              = state.color;
         wire.color.a            = 1.0F;
@@ -663,7 +653,7 @@ void ObstacleTracker::generateBoxMarkers(TrackingResult& result)
         sphere.id                 = state.id;
         sphere.type               = visualization_msgs::msg::Marker::SPHERE;
         sphere.action             = visualization_msgs::msg::Marker::ADD;
-        sphere.lifetime           = rclcpp::Duration::from_seconds(0.0);
+        sphere.lifetime           = rclcpp::Duration::from_seconds(params_.time_to_delete_old_obstacles);
         sphere.pose.position.x    = cx;
         sphere.pose.position.y    = cy;
         sphere.pose.position.z    = cz;
@@ -695,27 +685,6 @@ void ObstacleTracker::generateBoxMarkers(TrackingResult& result)
         result.bbox_markers.markers.push_back(centroid_delete);
     }
     previous_bbox_marker_ids_ = std::move(current_marker_ids);
-}
-
-std::vector<TrackedObstacle> ObstacleTracker::getTrackedObstacles() const
-{
-    std::vector<TrackedObstacle> result;
-    result.reserve(ekf_states_.size());
-    const double velocity_threshold_squared = params_.velocity_threshold * params_.velocity_threshold;
-
-    for (const auto& ekf : ekf_states_) {
-        if (!ekf.confirmed)
-            continue;
-
-        if (ekf.position_history.size() < static_cast<size_t>(params_.min_observations_for_prediction))
-            continue;
-
-        if (ekf.x.segment<3>(3).squaredNorm() < velocity_threshold_squared)
-            continue;
-
-        result.push_back({outputPosition(ekf), ekf.bbox, ekf.id});
-    }
-    return result;
 }
 
 } // namespace dynamic_obstacle_tracker

@@ -21,7 +21,7 @@ detector:
   voxel_map:
     voxel_size: 0.25
     voxels_per_block: 8
-    active_radius: 50.0 # Sensor-centered retention radius; keep larger than maximum_range
+    active_radius: 50.0 # Sensor-centered retention radius; must be at least maximum_range
     garbage_collection_period: 10
 
   hmm_mos:
@@ -59,8 +59,6 @@ tracker:
     confirmation_hits: 3
     tentative_max_missed_scans: 1
     max_obstacle_acceleration: 2.0 # Expected manoeuvres; higher follows stops and turns faster but is noisier
-    velocity_threshold: 0.8
-    max_history_size: 30
 
   prediction:
     prediction_horizon: 1.0

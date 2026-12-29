@@ -5,6 +5,7 @@
 #include <limits>
 #include <optional>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 #include "dynamic_obstacle_tracker/detector/dynamic_point_detector.hpp"
@@ -182,6 +183,15 @@ TEST(DynamicPointDetector, NeverOutputsPointsBeyondMaximumRange)
     EXPECT_LT(result.accepted_point_count, result.input_point_count);
     for (Eigen::Index i = 0; i < result.static_points.points.cols(); ++i)
         ASSERT_LE((result.static_points.points.col(i).cast<double>() - origin).norm(), 20.0 + 1e-3);
+}
+
+TEST(DynamicPointDetector, RejectsActiveRadiusBelowMaximumRange)
+{
+    auto params          = makeParams();
+    params.active_radius = params.maximum_range;
+    EXPECT_NO_THROW(DynamicPointDetector{params});
+    params.active_radius = params.maximum_range - 1.0;
+    EXPECT_THROW(DynamicPointDetector{params}, std::invalid_argument);
 }
 
 } // namespace

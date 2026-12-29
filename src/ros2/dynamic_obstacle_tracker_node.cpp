@@ -53,6 +53,8 @@ DynamicObstacleTrackerNode::DynamicObstacleTrackerNode(const rclcpp::NodeOptions
     tracker_                       = std::make_unique<ObstacleTracker>(config.tracker_params, get_logger());
 
     RCLCPP_INFO(get_logger(), "Loaded tracker config from '%s'", config_path.c_str());
+    for (const auto& key : config.unknown_keys)
+        RCLCPP_WARN(get_logger(), "Ignoring unknown config key '%s'", key.c_str());
 
     predicted_obstacles_pub_ = create_publisher<msg::DynamicObstacleTrajectoryArray>(
             "obstacle_predicted_trajs", rclcpp::QoS(5).reliable());

@@ -10,7 +10,6 @@
 #include <std_msgs/msg/color_rgba.hpp>
 #include <string>
 #include <unordered_set>
-#include <utility>
 #include <vector>
 #include <visualization_msgs/msg/marker_array.hpp>
 
@@ -51,8 +50,6 @@ struct EKFState
             double                 time,
             const Eigen::Vector3d& bbox_init,
             int                    id_val);
-
-    std::vector<std::pair<double, Eigen::Vector3d>> position_history;
 };
 
 struct ClusterDetection
@@ -78,22 +75,13 @@ struct ObstacleTrackerParams
     double      centroid_measurement_noise      = 0.10;
     double      mahalanobis_gate_squared        = 11.345;
     double      maximum_association_distance    = 1.0;
-    double      velocity_threshold              = 0.8;
     double      cutoff_length_threshold         = 0.1;
-    int         max_history_size                = 30;
     int         min_observations_for_prediction = 5;
     int         confirmation_hits               = 3;
     int         tentative_max_missed_scans      = 1;
     double      max_obstacle_velocity           = 8.0;
     double      max_obstacle_acceleration       = 2.0;
     std::string frame_id;
-};
-
-struct TrackedObstacle
-{
-    Eigen::Vector3d position;
-    Eigen::Vector3d bbox;
-    int             id;
 };
 
 struct TrackingResult
@@ -140,8 +128,6 @@ class ObstacleTracker
 
     void setFrameId(std::string frame_id);
 
-    std::vector<TrackedObstacle> getTrackedObstacles() const;
-
   private:
     void        ekfPredict(EKFState& state, double dt) const;
     static bool aekfUpdate(
@@ -164,7 +150,6 @@ class ObstacleTracker
             const Eigen::Matrix<float, 3, Eigen::Dynamic>& cloud,
             const std::vector<std::vector<std::size_t>>&   indices,
             TrackingResult&                                result) const;
-    void appendToHistory(EKFState& state, double time, const Eigen::Vector3d& pos);
     void generatePredictions(double current_time_sec, TrackingResult& result);
     void generateBoxMarkers(TrackingResult& result);
 
