@@ -40,6 +40,7 @@ VoxelIndex TemporalVoxelMap::worldToVoxel(const Eigen::Vector3d& point) const
 
 TemporalVoxelMapUpdateResult TemporalVoxelMap::update(
         const VoxelHitMap&     hit_evidence,
+        const VoxelHitMap&     free_space_rays,
         const Eigen::Vector3d& sensor_origin,
         double                 timestamp_sec)
 {
@@ -82,14 +83,18 @@ TemporalVoxelMapUpdateResult TemporalVoxelMap::update(
             observed_blocks[block_index].set(voxelOffset(hit.first, block_index));
         }
 
+        std::vector<const HitEntry*> ray_entries = hit_entries;
+        ray_entries.reserve(hit_entries.size() + free_space_rays.size());
+        for (const auto& ray : free_space_rays) ray_entries.push_back(&ray);
+
         {
             tbb::enumerable_thread_specific<BlockMaskMap> thread_observed_blocks;
             tbb::parallel_for(
-                    tbb::blocked_range<std::size_t>(0, hit_entries.size(), 64),
+                    tbb::blocked_range<std::size_t>(0, ray_entries.size(), 64),
                     [&](const tbb::blocked_range<std::size_t>& range) {
                         BlockMaskMap& local_observed_blocks = thread_observed_blocks.local();
                         for (std::size_t i = range.begin(); i != range.end(); ++i) {
-                            const auto& [endpoint, evidence] = *hit_entries[i];
+                            const auto& [endpoint, evidence] = *ray_entries[i];
                             traceObservedVoxels(
                                     sensor_origin, evidence.representative, endpoint, local_observed_blocks);
                         }

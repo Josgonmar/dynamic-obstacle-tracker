@@ -78,6 +78,7 @@ DynamicPointDetectionResult DynamicPointDetector::update(
     accepted_points.reserve(cloud.size());
 
     VoxelHitMap hit_evidence;
+    VoxelHitMap free_space_rays;
 
     const double minimum_range_squared = params_.minimum_range * params_.minimum_range;
     const double maximum_range_squared = params_.maximum_range * params_.maximum_range;
@@ -91,8 +92,14 @@ DynamicPointDetectionResult DynamicPointDetector::update(
 
         const Eigen::Vector3d position      = point.cast<double>();
         const double          range_squared = (position - sensor_origin).squaredNorm();
-        if (range_squared < minimum_range_squared || range_squared > maximum_range_squared)
+        if (range_squared < minimum_range_squared)
             continue;
+        if (range_squared > maximum_range_squared) {
+            const Eigen::Vector3d clipped
+                    = sensor_origin + (position - sensor_origin) * (params_.maximum_range / std::sqrt(range_squared));
+            free_space_rays.try_emplace(voxel_map_.worldToVoxel(clipped), VoxelHitEvidence{clipped, 1});
+            continue;
+        }
 
         const VoxelIndex endpoint = voxel_map_.worldToVoxel(position);
         accepted_points.push_back({point_index, endpoint});
@@ -104,8 +111,9 @@ DynamicPointDetectionResult DynamicPointDetector::update(
     result.accepted_point_count  = accepted_points.size();
     const auto preprocessing_end = SteadyClock::now();
 
-    const TemporalVoxelMapUpdateResult map_result     = voxel_map_.update(hit_evidence, sensor_origin, timestamp_sec);
-    const auto                         map_update_end = SteadyClock::now();
+    const TemporalVoxelMapUpdateResult map_result
+            = voxel_map_.update(hit_evidence, free_space_rays, sensor_origin, timestamp_sec);
+    const auto map_update_end = SteadyClock::now();
 
     result.dynamic_points.points.resize(3, static_cast<Eigen::Index>(accepted_points.size()));
     if (collect_static_points)

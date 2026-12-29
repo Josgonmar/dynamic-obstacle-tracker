@@ -1,5 +1,6 @@
 #pragma once
 
+#include <dynamic_obstacle_tracker/msg/dynamic_obstacle_trajectory_array.hpp>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
@@ -24,7 +25,7 @@ class DynamicObstacleTrackerNode final : public rclcpp::Node
 
     std::unique_ptr<ObstacleTracker>                                   tracker_;
     rclcpp::Subscription<sensor_msgs::msg::PointCloud2>::SharedPtr     cloud_sub_;
-    rclcpp::Publisher<msg::DynamicObstacleTrajectory>::SharedPtr       predicted_obstacle_pub_;
+    rclcpp::Publisher<msg::DynamicObstacleTrajectoryArray>::SharedPtr  predicted_obstacles_pub_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr bbox_marker_pub_;
     rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr prediction_marker_pub_;
 };

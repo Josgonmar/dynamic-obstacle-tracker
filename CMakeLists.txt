@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# An unoptimized detector is more than ten times slower and cannot keep up with a 10 Hz LiDAR.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   add_compile_options(-Wall -Wextra -Wpedantic)
 endif()
@@ -48,6 +53,7 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/QuinticPolynomial3.msg"
   "msg/QuinticPiecewisePolynomial3.msg"
   "msg/DynamicObstacleTrajectory.msg"
+  "msg/DynamicObstacleTrajectoryArray.msg"
   DEPENDENCIES geometry_msgs std_msgs
 )
 
@@ -182,6 +188,24 @@ install(
   DESTINATION share/${PROJECT_NAME}/licenses
   RENAME cilantro-LICENSE
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+
+  ament_add_gtest(test_dynamic_point_detector test/test_dynamic_point_detector.cpp)
+  target_link_libraries(test_dynamic_point_detector dynamic_point_detector_component)
+
+  ament_add_gtest(test_obstacle_tracker test/test_obstacle_tracker.cpp)
+  target_link_libraries(test_obstacle_tracker dynamic_obstacle_tracker_component)
+  target_compile_definitions(test_obstacle_tracker PRIVATE
+    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/default.yaml")
+
+  ament_add_gtest(test_obstacle_tracker_node test/test_obstacle_tracker_node.cpp
+    ENV ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST)
+  target_link_libraries(test_obstacle_tracker_node dynamic_obstacle_tracker_component)
+  target_compile_definitions(test_obstacle_tracker_node PRIVATE
+    DEFAULT_CONFIG_PATH="${CMAKE_CURRENT_SOURCE_DIR}/config/default.yaml")
+endif()
 
 ament_export_dependencies(rosidl_default_runtime)
 ament_package()

@@ -122,6 +122,8 @@ struct TrackingResult
     std::size_t                                 downsampled_point_count = 0;
     std::size_t                                 candidate_cluster_count = 0;
     std::size_t                                 accepted_cluster_count  = 0;
+    std::size_t                                 oversized_cluster_count = 0; // More points than max_cluster_size
+    std::size_t                                 oversized_bbox_count    = 0; // Larger than cluster_bbox_cutoff_size
     std::size_t                                 active_track_count      = 0;
     std::size_t                                 confirmed_track_count   = 0;
     std::size_t                                 coasting_track_count    = 0;
@@ -160,7 +162,8 @@ class ObstacleTracker
     void                          calculateAverageQandR(Eigen::MatrixXd& Q_avg, Eigen::MatrixXd& R_avg);
     std::vector<ClusterDetection> extractDetections(
             const Eigen::Matrix<float, 3, Eigen::Dynamic>& cloud,
-            const std::vector<std::vector<std::size_t>>&   indices) const;
+            const std::vector<std::vector<std::size_t>>&   indices,
+            TrackingResult&                                result) const;
     void appendToHistory(EKFState& state, double time, const Eigen::Vector3d& pos);
     void generatePredictions(double current_time_sec, TrackingResult& result);
     void generateBoxMarkers(TrackingResult& result);

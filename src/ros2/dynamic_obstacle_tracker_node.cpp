@@ -7,6 +7,7 @@
 #include <memory>
 #include <rclcpp_components/register_node_macro.hpp>
 #include <stdexcept>
+#include <utility>
 
 #include "dynamic_obstacle_tracker/common/config_loader.hpp"
 #include "dynamic_obstacle_tracker/common/utils.hpp"
@@ -53,8 +54,8 @@ DynamicObstacleTrackerNode::DynamicObstacleTrackerNode(const rclcpp::NodeOptions
 
     RCLCPP_INFO(get_logger(), "Loaded tracker config from '%s'", config_path.c_str());
 
-    predicted_obstacle_pub_
-            = create_publisher<msg::DynamicObstacleTrajectory>("obstacle_predicted_traj", rclcpp::QoS(5).reliable());
+    predicted_obstacles_pub_ = create_publisher<msg::DynamicObstacleTrajectoryArray>(
+            "obstacle_predicted_trajs", rclcpp::QoS(5).reliable());
     bbox_marker_pub_
             = create_publisher<visualization_msgs::msg::MarkerArray>("obstacle_bbox_marker", rclcpp::QoS(5).reliable());
     prediction_marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>(
@@ -113,15 +114,30 @@ void DynamicObstacleTrackerNode::cloudCallback(const sensor_msgs::msg::PointClou
     const auto conversion_end = SteadyClock::now();
 
     const auto tracker_start = SteadyClock::now();
-    const auto result        = tracker_->update(cloud, stamp.seconds());
+    auto       result        = tracker_->update(cloud, stamp.seconds());
     const auto tracker_end   = SteadyClock::now();
     last_cloud_stamp_        = stamp;
 
-    const auto publication_start = SteadyClock::now();
-    for (auto trajectory : result.trajectories) {
-        trajectory.header.stamp = stamp;
-        predicted_obstacle_pub_->publish(trajectory);
+    if (result.oversized_cluster_count > 0 || result.oversized_bbox_count > 0) {
+        RCLCPP_WARN_THROTTLE(
+                get_logger(),
+                *get_clock(),
+                5000,
+                "Untracked dynamic clusters: %zu exceed max_cluster_size, %zu exceed cluster_bbox_cutoff_size",
+                result.oversized_cluster_count,
+                result.oversized_bbox_count);
     }
+
+    const auto        publication_start = SteadyClock::now();
+    const std::size_t prediction_count  = result.trajectories.size();
+
+    // Always published, so that an empty array means "no moving obstacles" rather than "no data".
+    auto predictions             = std::make_unique<msg::DynamicObstacleTrajectoryArray>();
+    predictions->header.stamp    = stamp;
+    predictions->header.frame_id = tracking_frame_;
+    predictions->obstacles       = std::move(result.trajectories);
+    for (auto& obstacle : predictions->obstacles) obstacle.header.stamp = stamp;
+    predicted_obstacles_pub_->publish(std::move(predictions));
 
     if (!result.bbox_markers.markers.empty()) {
         auto markers = result.bbox_markers;
@@ -151,7 +167,7 @@ void DynamicObstacleTrackerNode::cloudCallback(const sensor_msgs::msg::PointClou
                 result.active_track_count,
                 result.confirmed_track_count,
                 result.coasting_track_count,
-                result.trajectories.size());
+                prediction_count);
         RCLCPP_INFO(
                 get_logger(),
                 "Tracker timing [ms]: callback=%.2f ros_to_cilantro=%.2f core=%.2f publication=%.2f",

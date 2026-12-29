@@ -27,7 +27,7 @@ Static points are only available when `detector.publish_static_cloud` is enabled
 
 The tracker subscribes to the same resolved dynamic-cloud topic and publishes:
 
-- `obstacle_predicted_traj` (`dynamic_obstacle_tracker/msg/DynamicObstacleTrajectory`)
+- `obstacle_predicted_trajs` (`dynamic_obstacle_tracker/msg/DynamicObstacleTrajectoryArray`)
 - `obstacle_bbox_marker` (`visualization_msgs/MarkerArray`)
 - `obstacle_prediction_marker` (`visualization_msgs/MarkerArray`)
 
@@ -104,7 +104,7 @@ This follows the voxel-block spatial hashing organization and hash constants des
 
 Each scan is processed as one batch:
 
-1. Reject non-finite points and points outside `minimum_range`/`maximum_range`. When ground removal is enabled, reject points below `ground_height + ground_clearance`; this is an absolute Z threshold in `tracking_frame`, not a fitted ground plane.
+1. Reject non-finite points and points closer than `minimum_range`. Points beyond `maximum_range` are never classified, but their rays are clipped at that range and still mark the space in front of them as free, so motion is detected against a distant background. When ground removal is enabled, reject points below `ground_height + ground_clearance`; this is an absolute Z threshold in `tracking_frame`, not a fitted ground plane.
 2. Quantize accepted endpoints into voxels, aggregate repeated hits, and traverse observed free-space voxels from the timestamped sensor origin with 3D DDA rays.
 3. Construct a Gaussian Euclidean distance field from current and previous occupied scan voxels using a cilantro KD-tree.
 4. Update every observed voxel's three-state belief using the fixed HMM transition model and soft EDF likelihood, committing a state only when its probability exceeds `belief_threshold`.
@@ -124,8 +124,8 @@ The tracker consumes only the dynamic points produced by the detector (or an equ
 For each accepted cloud it:
 
 1. Removes non-finite points and optionally downsamples them with the cilantro voxel grid configured by `tracker.preprocessing.voxel_size`. A value of zero disables this stage.
-2. Uses cilantro radius-neighbour connected components with `cluster_tolerance`, `min_cluster_size`, and `max_cluster_size`. Cluster sizes refer to the downsampled cloud.
-3. Represents every accepted component by its arithmetic-mean centroid, raw XYZ axis-aligned bounding-box dimensions and center offset, and centroid covariance. The latter is the sample point covariance divided by the cluster size plus the isotropic `centroid_measurement_noise` variance floor. Components larger than `cluster_bbox_cutoff_size` are rejected.
+2. Uses cilantro radius-neighbour connected components with `cluster_tolerance`, `min_cluster_size`, and `max_cluster_size`. Cluster sizes refer to the downsampled cloud, so retune them together with `voxel_size`.
+3. Represents every accepted component by its arithmetic-mean centroid, raw XYZ axis-aligned bounding-box dimensions and center offset, and centroid covariance. The latter is the sample point covariance divided by the cluster size plus the isotropic `centroid_measurement_noise` variance floor. Components with more than `max_cluster_size` points or larger than `cluster_bbox_cutoff_size` are rejected with a throttled warning.
 4. Deletes expired states and predicts every remaining nine-state constant-acceleration KF `[position, velocity, acceleration]` once to the current cloud timestamp.
 5. Constructs the complete track-to-detection squared Mahalanobis cost matrix from predicted position covariance, adaptive measurement covariance, and detection centroid covariance. A pair must pass both `maximum_association_distance`, a hard Euclidean limit that prevents covariance growth from accepting a remote cluster, and `mahalanobis_gate_squared`. A rectangular Hungarian solve then produces a global one-to-one assignment.
 6. Corrects matched states, creates tentative states for unmatched detections, and increments the miss count of unmatched tracks. A tentative track becomes confirmed after `confirmation_hits`; it is removed after `tentative_max_missed_scans`, while a confirmed track is predicted and published for up to `time_to_delete_old_obstacles` seconds without a measurement.
@@ -134,7 +134,7 @@ For each accepted cloud it:
 
 Bounding-box and centroid markers use the KF track ID. A matched track is anchored to the current observed AABB center so its box remains on the detected obstacle; an unmatched track uses the KF centroid plus the smoothed AABB-center offset while coasting. Prediction arrows start at that same output position and end at the predicted position after `prediction_horizon`, so arrow direction shows velocity direction and arrow length shows predicted displacement.
 
-The trajectory topic contains one `DynamicObstacleTrajectory` message per eligible confirmed obstacle rather than an array. Its filtered position, smoothed raw XYZ bounding box, covariance diagonals, polynomial coefficients, and times are all expressed in `tracking_frame` and stamped with the input cloud time. Confirmed tracks continue to produce markers and, when velocity-eligible, predictions while coasting; tentative tracks are NOT published.
+The trajectory topic publishes one `DynamicObstacleTrajectoryArray` per processed cloud, holding a `DynamicObstacleTrajectory` for every eligible confirmed obstacle. The array is empty when there are none, so a missing message means that no cloud was processed. Obstacles slower than `cutoff_length_threshold` are omitted; they belong to the static obstacle map. Each obstacle's position, smoothed raw XYZ bounding box, covariance diagonals, polynomial coefficients, and times are all expressed in `tracking_frame` and stamped with the input cloud time. Confirmed tracks continue to produce markers and, when velocity-eligible, predictions while coasting; tentative tracks are NOT published.
 
 ## Attribution and disclaimer
 

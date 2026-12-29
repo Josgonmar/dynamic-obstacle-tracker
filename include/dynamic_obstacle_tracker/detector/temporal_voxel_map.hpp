@@ -88,8 +88,11 @@ class TemporalVoxelMap
 
     VoxelIndex worldToVoxel(const Eigen::Vector3d& point) const;
 
+    // free_space_rays holds the clipped endpoints of returns beyond the detection range. They are not surface hits and
+    // are never classified, but the space in front of them is observed as free.
     TemporalVoxelMapUpdateResult update(
             const VoxelHitMap&     hit_evidence,
+            const VoxelHitMap&     free_space_rays,
             const Eigen::Vector3d& sensor_origin,
             double                 timestamp_sec);
 

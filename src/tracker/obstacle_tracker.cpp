@@ -166,19 +166,19 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
     if (clustering_points->cols() > 0) {
         const auto                                 clustering_start = SteadyClock::now();
         cilantro::ConnectedComponentExtraction3f<> cluster_extraction(*clustering_points);
+        // max_cluster_size is applied in extractDetections() because cilantro drops larger clusters silently.
         cluster_extraction.segment(
                 cilantro::RadiusNeighborhoodSpecification<float>(
                         static_cast<float>(params_.cluster_tolerance * params_.cluster_tolerance)),
                 cilantro::AlwaysTrueEvaluator<float>(),
-                static_cast<std::size_t>(params_.min_cluster_size),
-                static_cast<std::size_t>(params_.max_cluster_size));
+                static_cast<std::size_t>(params_.min_cluster_size));
         const auto& cluster_indices    = cluster_extraction.getClusterToPointIndicesMap();
         const auto  clustering_end     = SteadyClock::now();
         result.timings.clustering_ms   = elapsedMilliseconds(clustering_start, clustering_end);
         result.candidate_cluster_count = cluster_indices.size();
 
         const auto feature_start  = SteadyClock::now();
-        detections                = extractDetections(*clustering_points, cluster_indices);
+        detections                = extractDetections(*clustering_points, cluster_indices, result);
         const auto feature_end    = SteadyClock::now();
         result.timings.feature_ms = elapsedMilliseconds(feature_start, feature_end);
     }
@@ -442,7 +442,8 @@ void ObstacleTracker::calculateAverageQandR(Eigen::MatrixXd& Q_avg, Eigen::Matri
 
 std::vector<ClusterDetection> ObstacleTracker::extractDetections(
         const Eigen::Matrix<float, 3, Eigen::Dynamic>& cloud,
-        const std::vector<std::vector<std::size_t>>&   indices) const
+        const std::vector<std::vector<std::size_t>>&   indices,
+        TrackingResult&                                result) const
 {
     std::vector<ClusterDetection> detections;
     detections.reserve(indices.size());
@@ -451,6 +452,10 @@ std::vector<ClusterDetection> ObstacleTracker::extractDetections(
     for (const auto& cluster : indices) {
         if (cluster.empty())
             continue;
+        if (cluster.size() > static_cast<std::size_t>(params_.max_cluster_size)) {
+            ++result.oversized_cluster_count;
+            continue;
+        }
 
         Eigen::Vector3d min_point = Eigen::Vector3d::Constant(std::numeric_limits<double>::max());
         Eigen::Vector3d max_point = Eigen::Vector3d::Constant(std::numeric_limits<double>::lowest());
@@ -465,8 +470,10 @@ std::vector<ClusterDetection> ObstacleTracker::extractDetections(
         centroid /= static_cast<double>(cluster.size());
 
         const Eigen::Vector3d raw_bbox = max_point - min_point;
-        if (raw_bbox.maxCoeff() > params_.cluster_bbox_cutoff_size)
+        if (raw_bbox.maxCoeff() > params_.cluster_bbox_cutoff_size) {
+            ++result.oversized_bbox_count;
             continue;
+        }
 
         Eigen::Matrix3d sample_covariance = Eigen::Matrix3d::Zero();
         if (cluster.size() > 1) {
