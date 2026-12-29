@@ -42,7 +42,7 @@ tracker:
     voxel_size: 0.15 # Set to 0.0 to cluster every dynamic point
 
   clustering:
-    cluster_tolerance: 1.0
+    cluster_tolerance: 0.5 # Keep above the LiDAR ring spacing at maximum_range, or distant obstacles split
     min_cluster_size: 5 # Counted after tracker voxel downsampling
     max_cluster_size: 2000 # Counted after tracker voxel downsampling; larger clusters are dropped with a warning
     cluster_bbox_cutoff_size: 2.0
@@ -50,7 +50,7 @@ tracker:
   association:
     centroid_measurement_noise: 0.10 # Isotropic standard-deviation floor in metres
     mahalanobis_gate_squared: 11.345 # 99% chi-square gate for a 3D centroid
-    maximum_association_distance: 1.0 # Hard Euclidean gate in metres
+    maximum_association_distance: 1.0 # Hard Euclidean gate in metres; widened for tracks seen only once
 
   tracking:
     use_adaptive_kf: true
@@ -58,7 +58,7 @@ tracker:
     time_to_delete_old_obstacles: 0.5 # Confirmed-track coasting time
     confirmation_hits: 3
     tentative_max_missed_scans: 1
-    max_obstacle_acceleration: 2.0
+    max_obstacle_acceleration: 2.0 # Expected manoeuvres; higher follows stops and turns faster but is noisier
     velocity_threshold: 0.8
     max_history_size: 30
 
@@ -66,4 +66,4 @@ tracker:
     prediction_horizon: 1.0
     cutoff_length_threshold: 0.1
     min_observations_for_prediction: 5
-    max_obstacle_velocity: 2.0
+    max_obstacle_velocity: 8.0 # Faster obstacles are predicted at this speed or lost

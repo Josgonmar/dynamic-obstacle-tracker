@@ -69,7 +69,7 @@ struct ObstacleTrackerParams
     bool        use_adaptive_kf                 = true;
     double      adaptive_kf_alpha               = 0.90;
     double      tracking_voxel_size             = 0.15;
-    double      cluster_tolerance               = 1.0;
+    double      cluster_tolerance               = 0.5;
     int         min_cluster_size                = 5;
     int         max_cluster_size                = 2000;
     double      prediction_horizon              = 1.0;
@@ -84,7 +84,7 @@ struct ObstacleTrackerParams
     int         min_observations_for_prediction = 5;
     int         confirmation_hits               = 3;
     int         tentative_max_missed_scans      = 1;
-    double      max_obstacle_velocity           = 2.0;
+    double      max_obstacle_velocity           = 8.0;
     double      max_obstacle_acceleration       = 2.0;
     std::string frame_id;
 };
@@ -143,7 +143,7 @@ class ObstacleTracker
     std::vector<TrackedObstacle> getTrackedObstacles() const;
 
   private:
-    static void ekfPredict(EKFState& state, double dt);
+    void        ekfPredict(EKFState& state, double dt) const;
     static bool aekfUpdate(
             EKFState&              state,
             const Eigen::Vector3d& z,

@@ -22,6 +22,13 @@ double elapsedMilliseconds(const SteadyClock::time_point& start, const SteadyClo
     return std::chrono::duration<double, std::milli>(end - start).count();
 }
 
+// Position and velocity.
+constexpr int kStateSize = 6;
+
+// Process noise covariances are expressed per this period and scaled to the actual one, so tuning does not depend on
+// the LiDAR rate or on dropped scans.
+constexpr double kNoisePeriod = 0.1;
+
 } // namespace
 
 msg::PiecewisePolynomial3 convertPiecewisePolynomialMessage(const PiecewisePolynomial& pwp)
@@ -193,15 +200,19 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
     Eigen::MatrixXd costs
             = Eigen::MatrixXd::Constant(ekf_states_.size(), detections.size(), params_.mahalanobis_gate_squared);
     for (Eigen::Index track_index = 0; track_index < costs.rows(); ++track_index) {
+        const EKFState& state = ekf_states_[static_cast<std::size_t>(track_index)];
+
+        // A track seen only once has no velocity yet, so allow for the distance it may have covered since then.
+        double maximum_distance = params_.maximum_association_distance;
+        if (state.hit_count == 1)
+            maximum_distance += params_.max_obstacle_velocity * (current_time_sec - state.time_updated);
+
         for (Eigen::Index detection_index = 0; detection_index < costs.cols(); ++detection_index) {
-            const Eigen::Vector3d innovation = detections[static_cast<std::size_t>(detection_index)].centroid
-                                             - ekf_states_[static_cast<std::size_t>(track_index)].x.head<3>();
-            if (innovation.norm() > params_.maximum_association_distance)
+            const ClusterDetection& detection = detections[static_cast<std::size_t>(detection_index)];
+            if ((detection.centroid - state.x.head<3>()).norm() > maximum_distance)
                 continue;
 
-            const double distance = mahalanobisDistanceSquared(
-                    ekf_states_[static_cast<std::size_t>(track_index)],
-                    detections[static_cast<std::size_t>(detection_index)]);
+            const double distance = mahalanobisDistanceSquared(state, detection);
             if (std::isfinite(distance) && distance < params_.mahalanobis_gate_squared)
                 costs(track_index, detection_index) = distance;
         }
@@ -251,9 +262,11 @@ TrackingResult ObstacleTracker::update(const cilantro::PointCloud3f& dynamic_clo
         Eigen::MatrixXd         Q_avg;
         Eigen::MatrixXd         R_avg;
         calculateAverageQandR(Q_avg, R_avg);
-        EKFState new_state(9, Q_avg, R_avg, current_time_sec, detection.bbox, next_ekf_id_++);
-        new_state.x.head<3>()               = detection.centroid;
-        new_state.P.topLeftCorner<3, 3>()   = detection.centroid_covariance + R_avg;
+        EKFState new_state(kStateSize, Q_avg, R_avg, current_time_sec, detection.bbox, next_ekf_id_++);
+        new_state.x.head<3>()             = detection.centroid;
+        new_state.P.topLeftCorner<3, 3>() = detection.centroid_covariance + R_avg;
+        new_state.P.bottomRightCorner<3, 3>()
+                = Eigen::Matrix3d::Identity() * std::pow(0.5 * params_.max_obstacle_velocity, 2);
         new_state.bbox_center_offset        = detection.bbox_center_offset;
         new_state.last_observed_bbox_center = detection.centroid + detection.bbox_center_offset;
         new_state.confirmed                 = params_.confirmation_hits <= 1;
@@ -296,21 +309,21 @@ void ObstacleTracker::appendToHistory(EKFState& state, double time, const Eigen:
     }
 }
 
-void ObstacleTracker::ekfPredict(EKFState& state, double dt)
+void ObstacleTracker::ekfPredict(EKFState& state, double dt) const
 {
-    Eigen::MatrixXd F = Eigen::MatrixXd::Identity(9, 9);
-    F(0, 3)           = dt;
-    F(1, 4)           = dt;
-    F(2, 5)           = dt;
-    F(0, 6)           = 0.5 * dt * dt;
-    F(1, 7)           = 0.5 * dt * dt;
-    F(2, 8)           = 0.5 * dt * dt;
-    F(3, 6)           = dt;
-    F(4, 7)           = dt;
-    F(5, 8)           = dt;
+    Eigen::MatrixXd F = Eigen::MatrixXd::Identity(kStateSize, kStateSize);
+    F.topRightCorner<3, 3>().diagonal().setConstant(dt);
 
     state.x = F * state.x;
-    state.P = F * state.P.selfadjointView<Eigen::Lower>() * F.transpose() + state.Q;
+    state.P = F * state.P.selfadjointView<Eigen::Lower>() * F.transpose() + state.Q * (dt / kNoisePeriod);
+
+    // The adaptive Q vanishes while an obstacle moves steadily. This random-acceleration term keeps the filter able to
+    // follow it when it stops or turns.
+    const double velocity_variance = std::pow(params_.max_obstacle_acceleration, 2) * kNoisePeriod * dt;
+    state.P.topLeftCorner<3, 3>().diagonal().array() += 0.25 * dt * dt * velocity_variance;
+    state.P.topRightCorner<3, 3>().diagonal().array() += 0.5 * dt * velocity_variance;
+    state.P.bottomLeftCorner<3, 3>().diagonal().array() += 0.5 * dt * velocity_variance;
+    state.P.bottomRightCorner<3, 3>().diagonal().array() += velocity_variance;
 }
 
 bool ObstacleTracker::aekfUpdate(
@@ -323,7 +336,7 @@ bool ObstacleTracker::aekfUpdate(
         const Eigen::Vector3d& bbox_center_offset,
         bool                   use_adaptive)
 {
-    Eigen::Matrix<double, 3, 9> H = Eigen::Matrix<double, 3, 9>::Zero();
+    Eigen::Matrix<double, 3, kStateSize> H = Eigen::Matrix<double, 3, kStateSize>::Zero();
     H.leftCols<3>().setIdentity();
 
     const Eigen::Vector3d innovation                       = z - H * state.x;
@@ -345,13 +358,16 @@ bool ObstacleTracker::aekfUpdate(
 
     if (use_adaptive) {
         state.R = alpha * state.R + (1.0 - alpha) * (residual * residual.transpose() + H * state.P * H.transpose());
-        state.Q = alpha * state.Q + (1.0 - alpha) * (gain * innovation * innovation.transpose() * gain.transpose());
+        // The correction accumulated since the last update, which can be several scans ago.
+        const double          noise_periods = std::max(time_updated - state.time_updated, 0.01) / kNoisePeriod;
+        const Eigen::VectorXd correction    = gain * innovation;
+        state.Q = alpha * state.Q + (1.0 - alpha) * (correction * correction.transpose()) / noise_periods;
     } else {
         state.R = Eigen::MatrixXd::Identity(3, 3) * 0.1;
-        state.Q = Eigen::MatrixXd::Identity(9, 9) * 0.01;
+        state.Q = Eigen::MatrixXd::Identity(kStateSize, kStateSize) * 0.01;
     }
 
-    const Eigen::MatrixXd identity_minus_gain_h = Eigen::MatrixXd::Identity(9, 9) - gain * H;
+    const Eigen::MatrixXd identity_minus_gain_h = Eigen::MatrixXd::Identity(kStateSize, kStateSize) - gain * H;
     state.P = identity_minus_gain_h * state.P.selfadjointView<Eigen::Lower>() * identity_minus_gain_h.transpose()
             + gain * effective_measurement_covariance * gain.transpose();
     state.P                         = 0.5 * (state.P + state.P.transpose());
@@ -408,11 +424,6 @@ void ObstacleTracker::constrainMotion(EKFState& state) const
     const double speed    = velocity.norm();
     if (speed > params_.max_obstacle_velocity)
         velocity *= params_.max_obstacle_velocity / speed;
-
-    auto         acceleration      = state.x.segment<3>(6);
-    const double acceleration_norm = acceleration.norm();
-    if (acceleration_norm > params_.max_obstacle_acceleration)
-        acceleration *= params_.max_obstacle_acceleration / acceleration_norm;
 }
 
 Eigen::Vector3d ObstacleTracker::outputPosition(const EKFState& state)
@@ -424,7 +435,7 @@ Eigen::Vector3d ObstacleTracker::outputPosition(const EKFState& state)
 
 void ObstacleTracker::calculateAverageQandR(Eigen::MatrixXd& Q_avg, Eigen::MatrixXd& R_avg)
 {
-    Q_avg = Eigen::MatrixXd::Zero(9, 9);
+    Q_avg = Eigen::MatrixXd::Zero(kStateSize, kStateSize);
     R_avg = Eigen::MatrixXd::Zero(3, 3);
 
     if (!ekf_states_.empty()) {
@@ -435,7 +446,7 @@ void ObstacleTracker::calculateAverageQandR(Eigen::MatrixXd& Q_avg, Eigen::Matri
         Q_avg /= static_cast<double>(ekf_states_.size());
         R_avg /= static_cast<double>(ekf_states_.size());
     } else {
-        Q_avg = Eigen::MatrixXd::Identity(9, 9) * 0.01;
+        Q_avg = Eigen::MatrixXd::Identity(kStateSize, kStateSize) * 0.01;
         R_avg = Eigen::MatrixXd::Identity(3, 3) * 0.1;
     }
 }
@@ -532,7 +543,7 @@ void ObstacleTracker::generatePredictions(double current_time_sec, TrackingResul
         trajectory.pos.z           = current_position.z();
         trajectory.mode            = "pwp";
         trajectory.bbox            = {
-                           static_cast<float>(ekf.bbox.x()), static_cast<float>(ekf.bbox.y()), static_cast<float>(ekf.bbox.z())};
+                static_cast<float>(ekf.bbox.x()), static_cast<float>(ekf.bbox.y()), static_cast<float>(ekf.bbox.z())};
         trajectory.pwp = convertPiecewisePolynomialMessage(pwp);
         trajectory.ekf_cov_p
                 = {static_cast<float>(ekf.P(0, 0)), static_cast<float>(ekf.P(1, 1)), static_cast<float>(ekf.P(2, 2))};
